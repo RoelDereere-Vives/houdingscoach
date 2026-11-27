@@ -1,5 +1,14 @@
 import time
 import cv2
+import mediapipe as mp
+from mediapipe.tasks import python
+from mediapipe.tasks.python import vision
+import math
+import winsound
+import threading
+
+# neus, oren, schouders, heupen
+BELANGRIJKE_PUNTEN = (0, 2, 5, 11, 12, 23, 24)
 
 
 class HoudingsApp:
@@ -11,6 +20,14 @@ class HoudingsApp:
         self.frame = None
         self.fps = 0
         self.vorige_tijd = time.time()
+
+        basis = python.BaseOptions(model_asset_path="models/pose_landmarker_lite.task")
+        opties = vision.PoseLandmarkerOptions(base_options=basis,
+                                              running_mode=vision.RunningMode.VIDEO)
+        self.landmarker = vision.PoseLandmarker.create_from_options(opties)
+        self.punten = None
+
+        self.laatste_geluid = 0
 
     def invoer(self):
         toets = cv2.waitKey(1) & 0xFF
@@ -28,9 +45,49 @@ class HoudingsApp:
         self.fps = 1 / (nu - self.vorige_tijd)
         self.vorige_tijd = nu
 
+        rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
+        mp_beeld = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        resultaat = self.landmarker.detect_for_video(mp_beeld, int(time.time() * 1000))
+
+        if resultaat.pose_landmarks:
+            self.punten = resultaat.pose_landmarks[0]
+        else:
+            self.punten = None
+
     def teken(self):
         if self.frame is None:
             return
+
+        if self.punten is not None:
+            hoogte, breedte, _ = self.frame.shape
+            for nummer in BELANGRIJKE_PUNTEN:
+                punt = self.punten[nummer]
+                x = int(punt.x * breedte)
+                y = int(punt.y * hoogte)
+                cv2.circle(self.frame, (x, y), 6, (0, 0, 255), -1)
+            cv2.line(self.frame, (int(self.punten[11].x * breedte), int(self.punten[11].y * hoogte)),
+                        (int(self.punten[12].x * breedte), int(self.punten[12].y * hoogte)), (255, 0, 0), 2)
+            links_oog = self.punten[2]
+            rechts_oog = self.punten[5]
+            oogafstand = math.dist((links_oog.x, links_oog.y), (rechts_oog.x, rechts_oog.y))
+
+            cv2.putText(self.frame, f"Oogafstand: {oogafstand:.3f}", (10, 120),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+
+            te_dicht = oogafstand > 0.14
+            weggekeken = oogafstand < 0.08
+
+            if te_dicht:
+                cv2.putText(self.frame, "Te dicht bij het scherm!", (10, 90),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+            if weggekeken:
+                cv2.putText(self.frame, "Let op!", (10, 90),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+
+            if (te_dicht or weggekeken) and time.time() - self.laatste_geluid > 3:
+                winsound.PlaySound("geluiden/alarm.wav", winsound.SND_FILENAME | winsound.SND_ASYNC)
+                self.laatste_geluid = time.time()
+
         cv2.putText(self.frame, f"FPS: {self.fps:.0f}", (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
         cv2.putText(self.frame, "Druk q om te stoppen", (10, 60),
@@ -43,6 +100,7 @@ class HoudingsApp:
             self.teken()
             self.invoer()
         self.camera.release()
+        self.landmarker.close()
         cv2.destroyAllWindows()
 
 
