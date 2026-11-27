@@ -5,7 +5,6 @@ from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import math
 import winsound
-import threading
 
 # neus, oren, schouders, heupen
 BELANGRIJKE_PUNTEN = (0, 2, 5, 11, 12, 23, 24)
