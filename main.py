@@ -3,8 +3,8 @@ import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
-import math
 import winsound
+from controles import afstand, AfstandControle, WegkijkControle, RugControle
 
 # neus, oren, schouders, heupen
 BELANGRIJKE_PUNTEN = (0, 2, 5, 11, 12, 23, 24)
@@ -27,6 +27,15 @@ class HoudingsApp:
         self.punten = None
 
         self.laatste_geluid = 0
+
+        self.controles = [
+            AfstandControle("Afstand", 0.14, "Te dicht bij het scherm!"),
+            WegkijkControle("Wegkijken", 0.08, "Let op!"),
+            RugControle("Rug", 0.45, "Zit rechtop!"),
+        ]
+        self.tellers = {}
+        for controle in self.controles:
+            self.tellers[controle.naam] = 0
 
     def invoer(self):
         toets = cv2.waitKey(1) & 0xFF
@@ -66,24 +75,23 @@ class HoudingsApp:
                 cv2.circle(self.frame, (x, y), 6, (0, 0, 255), -1)
             cv2.line(self.frame, (int(self.punten[11].x * breedte), int(self.punten[11].y * hoogte)),
                         (int(self.punten[12].x * breedte), int(self.punten[12].y * hoogte)), (255, 0, 0), 2)
-            links_oog = self.punten[2]
-            rechts_oog = self.punten[5]
-            oogafstand = math.dist((links_oog.x, links_oog.y), (rechts_oog.x, rechts_oog.y))
-
-            cv2.putText(self.frame, f"Oogafstand: {oogafstand:.3f}", (10, 120),
+            oogafstand = afstand(self.punten[2], self.punten[5])
+            cv2.putText(self.frame, f"Oogafstand: {oogafstand:.3f}", (10, 90),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
 
-            te_dicht = oogafstand > 0.14
-            weggekeken = oogafstand < 0.08
+            mag_melden = time.time() - self.laatste_geluid > 3
+            probleem = False
+            y = 120
+            for controle in self.controles:
+                if controle.check(self.punten):
+                    cv2.putText(self.frame, controle.melding, (10, y),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                    y += 30
+                    probleem = True
+                    if mag_melden:
+                        self.tellers[controle.naam] += 1
 
-            if te_dicht:
-                cv2.putText(self.frame, "Te dicht bij het scherm!", (10, 90),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-            if weggekeken:
-                cv2.putText(self.frame, "Let op!", (10, 90),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-
-            if (te_dicht or weggekeken) and time.time() - self.laatste_geluid > 3:
+            if probleem and mag_melden:
                 winsound.PlaySound("geluiden/alarm.wav", winsound.SND_FILENAME | winsound.SND_ASYNC)
                 self.laatste_geluid = time.time()
 
@@ -101,6 +109,9 @@ class HoudingsApp:
         self.camera.release()
         self.landmarker.close()
         cv2.destroyAllWindows()
+
+        for naam in self.tellers:
+            print(f"{naam}: {self.tellers[naam]} meldingen")
 
 
 if __name__ == "__main__":
