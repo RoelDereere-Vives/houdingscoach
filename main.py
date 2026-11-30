@@ -1,17 +1,20 @@
 import time
+import math
 import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import winsound
-from controles import afstand, AfstandControle, WegkijkControle, RugControle
+from controles import meten, AfstandControle, WegkijkControle, RugControle
+from profiel import Profiel
 
-# neus, oren, schouders, heupen
+# neus, ogen, schouders, heupen
 BELANGRIJKE_PUNTEN = (0, 2, 5, 11, 12, 23, 24)
+KALIBRATIE_DUUR = 3
 
 
 class HoudingsApp:
-    def __init__(self, camera_index=0):
+    def __init__(self, naam, camera_index=0):
         self.camera = cv2.VideoCapture(camera_index)
         if not self.camera.isOpened():
             raise RuntimeError("Camera kon niet geopend worden.")
@@ -28,10 +31,21 @@ class HoudingsApp:
 
         self.laatste_geluid = 0
 
+        self.profiel = Profiel(naam)
+        if self.profiel.laden():
+            print(f"Profiel van {naam} geladen.")
+        else:
+            print(f"Geen profiel voor {naam}. Ga goed zitten en druk op k om te kalibreren.")
+
+        self.kalibreren = False
+        self.kalibratie_start = 0
+        self.metingen = []
+        self.klaar_tijd = 0
+
         self.controles = [
-            AfstandControle("Afstand", 0.14, "Te dicht bij het scherm!"),
-            WegkijkControle("Wegkijken", 0.08, "Let op!"),
-            RugControle("Rug", 0.45, "Zit rechtop!"),
+            AfstandControle("Afstand", 1.3, "Te dicht bij het scherm!", self.profiel),
+            WegkijkControle("Wegkijken", 0.6, "Let op!", self.profiel),
+            RugControle("Rug", 0.7, "Zit rechtop!", self.profiel),
         ]
         self.tellers = {}
         for controle in self.controles:
@@ -41,6 +55,10 @@ class HoudingsApp:
         toets = cv2.waitKey(1) & 0xFF
         if toets == ord("q"):
             self.actief = False
+        if toets == ord("k") and not self.kalibreren:
+            self.kalibreren = True
+            self.kalibratie_start = time.time()
+            self.metingen = []
 
     def update(self):
         gelukt, frame = self.camera.read()
@@ -62,6 +80,18 @@ class HoudingsApp:
         else:
             self.punten = None
 
+        if self.kalibreren:
+            if self.punten is not None:
+                self.metingen.append(meten(self.punten))
+            if time.time() - self.kalibratie_start >= KALIBRATIE_DUUR:
+                self.kalibreren = False
+                if len(self.metingen) > 0:
+                    self.profiel.kalibratie_toevoegen(self.metingen)
+                    self.klaar_tijd = time.time()
+                    print(f"Kalibratie klaar: {self.profiel.waarden}")
+                else:
+                    print("Niemand gezien tijdens de kalibratie, probeer opnieuw.")
+
     def teken(self):
         if self.frame is None:
             return
@@ -75,10 +105,15 @@ class HoudingsApp:
                 cv2.circle(self.frame, (x, y), 6, (0, 0, 255), -1)
             cv2.line(self.frame, (int(self.punten[11].x * breedte), int(self.punten[11].y * hoogte)),
                         (int(self.punten[12].x * breedte), int(self.punten[12].y * hoogte)), (255, 0, 0), 2)
-            oogafstand = afstand(self.punten[2], self.punten[5])
-            cv2.putText(self.frame, f"Oogafstand: {oogafstand:.3f}", (10, 90),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
 
+        if self.kalibreren:
+            over = math.ceil(KALIBRATIE_DUUR - (time.time() - self.kalibratie_start))
+            cv2.putText(self.frame, f"Kalibratie: blijf goed zitten... {over}", (10, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        elif self.profiel.waarden is None:
+            cv2.putText(self.frame, "Druk k om te kalibreren", (10, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        elif self.punten is not None:
             mag_melden = time.time() - self.laatste_geluid > 3
             probleem = False
             y = 120
@@ -95,9 +130,13 @@ class HoudingsApp:
                 winsound.PlaySound("geluiden/alarm.wav", winsound.SND_FILENAME | winsound.SND_ASYNC)
                 self.laatste_geluid = time.time()
 
+        if time.time() - self.klaar_tijd < 2:
+            cv2.putText(self.frame, "Kalibratie klaar!", (10, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+
         cv2.putText(self.frame, f"FPS: {self.fps:.0f}", (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-        cv2.putText(self.frame, "Druk q om te stoppen", (10, 60),
+        cv2.putText(self.frame, "q = stoppen, k = kalibreren", (10, 60),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
         cv2.imshow("Houdingscoach", self.frame)
 
@@ -116,7 +155,8 @@ class HoudingsApp:
 
 if __name__ == "__main__":
     try:
-        app = HoudingsApp()
+        naam = input("Wat is je naam? ").strip()
+        app = HoudingsApp(naam)
         app.run()
     except RuntimeError as fout:
         print(f"Fout: {fout}")
